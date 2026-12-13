@@ -23,12 +23,12 @@ void reject(const Bytes& archive, const char* message) {
 
 int main() {
     try {
-        const Bytes empty = {'H', 'U', 'F', '1', 0, 0};
+        const Bytes empty = {'H', 'U', 'F', '2', 0, 0};
         check(huffman::compress({}) == empty, "empty archive header");
         check(huffman::decompress(empty).empty(), "empty archive decoded to data");
 
         const Bytes text = {'B', 'A', 'N', 'A', 'N', 'A'};
-        const Bytes banana = {'H', 'U', 'F', '1', 3, 0,
+        const Bytes banana = {'H', 'U', 'F', '2', 3, 0,
                               'A', 3, 0, 0, 0, 'B', 1, 0, 0, 0, 'N', 2, 0, 0, 0,
                               0b10011011, 0};
         check(huffman::compress(text) == banana, "unexpected packed bits for BANANA");
@@ -36,7 +36,10 @@ int main() {
 
         Bytes binary(256);
         std::iota(binary.begin(), binary.end(), 0);
-        check(huffman::decompress(huffman::compress(binary)) == binary, "binary round trip");
+        const auto uniform = huffman::compress(binary);
+        check(huffman::decompress(uniform) == binary, "binary round trip");
+        check(huffman::maxArchiveSize == std::uint64_t{UINT32_MAX} + uniform.size() - binary.size(),
+              "archive limit must include the full frequency table");
 
         const Bytes repeated(4097, 0xff);
         const auto packed = huffman::compress(repeated);
@@ -46,8 +49,10 @@ int main() {
         for (std::size_t n = 0; n < banana.size(); ++n) {
             reject(Bytes(banana.begin(), banana.begin() + n), "accepted truncated archive");
         }
-        reject({'H', 'U', 'F', '2', 0, 0}, "accepted wrong file type");
-        reject({'H', 'U', 'F', '1', 1, 0, 'a', 0, 0, 0, 0}, "accepted zero count");
+        reject({'H', 'U', 'F', '1', 0, 0, 0, 0, 0, 0}, "accepted legacy archive");
+        reject({'H', 'U', 'F', '1', 0, 0}, "accepted wrong format version");
+        reject({'B', 'A', 'D', '!', 0, 0}, "accepted wrong file type");
+        reject({'H', 'U', 'F', '2', 1, 0, 'a', 0, 0, 0, 0}, "accepted zero count");
         Bytes damaged = banana;
         damaged[11] = 'A';
         reject(damaged, "accepted duplicate symbol");

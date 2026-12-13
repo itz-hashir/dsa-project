@@ -2,7 +2,6 @@
 
 #include <array>
 #include <functional>
-#include <limits>
 #include <queue>
 #include <stdexcept>
 #include <string>
@@ -54,7 +53,7 @@ void buildCodes(const Tree& tree, int index, const std::string& prefix, Codes& c
 }
 
 Bytes compress(const Bytes& input) {
-    if (input.size() > std::numeric_limits<std::uint32_t>::max()) {
+    if (input.size() > maxInputSize) {
         throw std::runtime_error("Input too large");
     }
     Counts counts{};
@@ -62,7 +61,7 @@ Bytes compress(const Bytes& input) {
         ++counts[byte];
     }
 
-    Bytes archive = {'H', 'U', 'F', '1', 0, 0};
+    Bytes archive = {'H', 'U', 'F', '2', 0, 0};
     int symbols = 0;
     for (int symbol = 0; symbol < 256; ++symbol) {
         if (!counts[symbol]) {
@@ -97,7 +96,7 @@ Bytes compress(const Bytes& input) {
 }
 
 Bytes decompress(const Bytes& archive) {
-    if (archive.size() < 6 || std::string(archive.begin(), archive.begin() + 4) != "HUF1") {
+    if (archive.size() < 6 || std::string(archive.begin(), archive.begin() + 4) != "HUF2") {
         throw std::runtime_error("Invalid Huffman header");
     }
     const int symbols = archive[4] | (archive[5] << 8);
@@ -119,7 +118,7 @@ Bytes decompress(const Bytes& archive) {
         counts[symbol] = count;
         remaining += count;
     }
-    if (remaining > std::numeric_limits<std::uint32_t>::max() ||
+    if (remaining > maxInputSize ||
         (remaining + 7) / 8 > archive.size() - pos) {
         throw std::runtime_error("Invalid Huffman data size");
     }

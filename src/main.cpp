@@ -3,19 +3,19 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
-#include <limits>
 #include <stdexcept>
 #include <string>
 
 using huffman::Bytes;
 
-Bytes readFile(const char* path) {
+Bytes readFile(const char* path, std::uint64_t limit) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     const std::streamoff size = file.tellg();
     if (size < 0) {
         throw std::runtime_error("Cannot open input file");
     }
-    if (size > std::numeric_limits<std::uint32_t>::max()) {
+    const auto length = static_cast<std::uint64_t>(size);
+    if (length > limit || length > Bytes{}.max_size()) {
         throw std::runtime_error("Input too large");
     }
     Bytes data(size);
@@ -45,9 +45,10 @@ int main(int argc, char* argv[]) {
         return 2;
     }
     try {
-        const Bytes input = readFile(argv[2]);
-        const Bytes output = command == "compress" ? huffman::compress(input)
-                                                    : huffman::decompress(input);
+        const bool compressing = command == "compress";
+        const auto limit = compressing ? huffman::maxInputSize : huffman::maxArchiveSize;
+        const Bytes input = readFile(argv[2], limit);
+        const Bytes output = compressing ? huffman::compress(input) : huffman::decompress(input);
         writeFile(argv[3], output);
         std::cout << input.size() << " bytes -> " << output.size() << " bytes" << std::endl;
     } catch (const std::exception& error) {
