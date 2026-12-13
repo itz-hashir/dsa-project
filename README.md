@@ -1,41 +1,25 @@
-# dsa-project
+# File compression simulator
 
-A small Python file compression simulator focused on understanding compression and risky archives.
+This C++17 program compresses and restores text and binary files with Huffman coding. It uses a custom `.huf` format.
 
-## Features
+## Try it
 
-- Huffman byte compression and decompression
-- LZ77 compression and decompression
-- Side-by-side compressed size and elapsed-time comparisons
-- Compression-ratio and expansion-limit checks for zip-bomb warnings
-- SHA-256 integrity verification
-- Optional AES-GCM password protection
-- Suspicious archive-member filename checks
-- JSON action logs with compression ratio and speed summaries
+Use GNU Make and a C++17 compiler. From the project directory, run these commands in a Unix shell.
 
-## Installation
-
-```bash
-python3 -m venv .venv
-. .venv/bin/activate
-pip install -e ".[test,security]"
+```sh
+make
+./build/dsa compress README.md build/example.huf
+./build/dsa decompress build/example.huf build/restored.md
+cmp README.md build/restored.md
+make test
 ```
 
-## Usage
+`cmp` prints nothing when the files match. Both commands print the input and output sizes and require a new output filename. Use `make clean` to remove the compiled programs.
 
-The command-line interface is added in a later project increment. The codec API is available now:
+## How it works
 
-```python
-from compression_simulator.huffman import compress, decompress
+The encoder counts each byte and uses a min-priority queue to join the two least frequent nodes until one tree remains. Ties go to the earlier node, with leaves inserted in byte order. For `BANANA`, the codes are `A = 0`, `B = 10` and `N = 11`. The six bytes become nine bits before padding.
 
-compressed = compress(b"hello hello hello")
-assert decompress(compressed) == b"hello hello hello"
-```
+Each `.huf` file starts with `HUF2` and a two-byte count of distinct symbols. Each entry stores a byte and its four-byte frequency. Integers use little-endian order. Codes fill each byte from the most significant bit, with zeros in any unused positions. One repeated symbol uses the code `0`. The older `HUF1` format is incompatible. Restore those files with the version that created them before recompressing.
 
-## Tests
-
-```bash
-python3 -m pytest -q
-```
-
-No continuous-integration workflows are used; the suite is intended for local review.
+The original file must be smaller than 4 GiB. The archive can grow by up to 1,286 bytes for the header and frequency table. Both files must fit in memory. The decoder checks the header, byte counts, and padding. Changes that preserve the counts can go undetected.
