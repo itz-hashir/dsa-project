@@ -1,4 +1,5 @@
 #include "lz77.h"
+#include "secure_bytes.h"
 
 #include <algorithm>
 #include <array>
@@ -106,6 +107,7 @@ Bytes decompress(const Bytes& archive) {
     }
 
     Bytes output;
+    DecodeFailureWiper failureWiper{output};
     output.reserve(std::min<std::size_t>(outputSize, static_cast<std::size_t>(payloadSize)));
     std::size_t position = 8;
     while (output.size() < outputSize) {
@@ -139,6 +141,7 @@ Bytes decompress(const Bytes& archive) {
     if (position != archive.size()) {
         throw std::runtime_error("Unexpected trailing data");
     }
+    failureWiper.complete = true;
     return output;
 }
 }
