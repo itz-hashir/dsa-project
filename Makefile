@@ -5,14 +5,16 @@ LDLIBS ?= -lminizip -lcrypto
 
 all: build/dsa
 
-build/dsa: src/main.cpp src/huffman.cpp src/huffman.h src/lz77.cpp src/lz77.h src/scan.cpp src/scan.h src/integrity.cpp src/integrity.h | build
-	$(CXX) $(CXXFLAGS) -std=c++17 src/main.cpp src/huffman.cpp src/lz77.cpp src/scan.cpp src/integrity.cpp -o $@ $(LDLIBS)
+build/dsa: src/main.cpp src/huffman.cpp src/huffman.h src/lz77.cpp src/lz77.h src/scan.cpp src/scan.h src/integrity.cpp src/integrity.h src/protection.cpp src/protection.h src/secure_bytes.h | build
+	$(CXX) $(CXXFLAGS) -std=c++17 src/main.cpp src/huffman.cpp src/lz77.cpp src/scan.cpp src/integrity.cpp src/protection.cpp -o $@ $(LDLIBS)
 
-test: build/test_huffman build/test_lz77 build/test_scan build/test_integrity build/dsa
+test: build/test_huffman build/test_lz77 build/test_scan build/test_integrity build/test_protection build/test_password_cli build/dsa
 	./build/test_huffman
 	./build/test_lz77
 	./build/test_scan
 	./build/test_integrity
+	./build/test_protection
+	./build/test_password_cli
 	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	./build/dsa compress README.md "$$tmp/test.huf"; \
 	./build/dsa verify "$$tmp/test.huf"; \
@@ -53,20 +55,26 @@ test: build/test_huffman build/test_lz77 build/test_scan build/test_integrity bu
 	cmp README.md "$$tmp/restored.md"; \
 	printf 'All tests passed\n'
 
-build/test_huffman: tests/test_huffman.cpp src/huffman.cpp src/huffman.h | build
-	$(CXX) $(CXXFLAGS) -std=c++17 -Isrc tests/test_huffman.cpp src/huffman.cpp -o $@
+build/test_huffman: tests/test_huffman.cpp src/huffman.cpp src/huffman.h src/secure_bytes.h | build
+	$(CXX) $(CXXFLAGS) -std=c++17 -Isrc tests/test_huffman.cpp src/huffman.cpp -o $@ -lcrypto
 
-build/test_lz77: tests/test_lz77.cpp src/lz77.cpp src/lz77.h src/huffman.h | build
-	$(CXX) $(CXXFLAGS) -std=c++17 -Isrc tests/test_lz77.cpp src/lz77.cpp -o $@
+build/test_lz77: tests/test_lz77.cpp src/lz77.cpp src/lz77.h src/huffman.h src/secure_bytes.h | build
+	$(CXX) $(CXXFLAGS) -std=c++17 -Isrc tests/test_lz77.cpp src/lz77.cpp -o $@ -lcrypto
 
 build/test_scan: tests/test_scan.cpp src/scan.cpp src/scan.h | build
 	$(CXX) $(CXXFLAGS) -std=c++17 -Isrc tests/test_scan.cpp src/scan.cpp -o $@ $(LDLIBS)
 
-build/test_integrity: tests/test_integrity.cpp src/integrity.cpp src/integrity.h src/huffman.cpp src/lz77.cpp | build
+build/test_integrity: tests/test_integrity.cpp src/integrity.cpp src/integrity.h src/huffman.cpp src/lz77.cpp src/secure_bytes.h | build
 	$(CXX) $(CXXFLAGS) -std=c++17 -Isrc tests/test_integrity.cpp src/integrity.cpp src/huffman.cpp src/lz77.cpp -o $@ -lcrypto
+
+build/test_protection: tests/test_protection.cpp src/protection.cpp src/protection.h src/integrity.cpp src/integrity.h src/huffman.cpp src/lz77.cpp src/secure_bytes.h | build
+	$(CXX) $(CXXFLAGS) -std=c++17 -Isrc tests/test_protection.cpp src/protection.cpp src/integrity.cpp src/huffman.cpp src/lz77.cpp -o $@ -lcrypto
+
+build/test_password_cli: tests/test_password_cli.cpp src/protection.h | build
+	$(CXX) $(CXXFLAGS) -std=c++17 -Isrc tests/test_password_cli.cpp -o $@ -lutil
 
 build:
 	mkdir -p build
 
 clean:
-	rm -f build/dsa build/test_huffman build/test_lz77 build/test_scan build/test_integrity build/test_protection
+	rm -f build/dsa build/test_huffman build/test_lz77 build/test_scan build/test_integrity build/test_protection build/test_password_cli

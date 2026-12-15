@@ -1,4 +1,5 @@
 #include "huffman.h"
+#include "secure_bytes.h"
 
 #include <array>
 #include <functional>
@@ -125,6 +126,7 @@ Bytes decompress(const Bytes& archive) {
 
     const Tree tree = buildTree(counts);
     Bytes output;
+    DecodeFailureWiper failureWiper{output};
     const int root = static_cast<int>(tree.size()) - 1;
     int index = root;
     int bits = 0;
@@ -164,6 +166,7 @@ Bytes decompress(const Bytes& archive) {
     if (pos != archive.size()) {
         throw std::runtime_error("Unexpected trailing data");
     }
+    failureWiper.complete = true;
     return output;
 }
 }
