@@ -1,5 +1,6 @@
 #include "huffman.h"
 #include "lz77.h"
+#include "scan.h"
 
 #include <chrono>
 #include <cstdio>
@@ -125,17 +126,22 @@ int main(int argc, char* argv[]) {
     const bool lz77Flag = command == "compress" && argc > 2 &&
                           std::string(argv[2]) == "--lz77";
     const bool lz77Compression = lz77Flag && argc == 5;
-    if ((command == "compare" && argc != 3) ||
+    if ((command == "scan" && argc != 3) ||
+        (command == "compare" && argc != 3) ||
         (command == "compress" &&
          ((lz77Flag && !lz77Compression) || (!lz77Flag && argc != 4))) ||
         (command == "decompress" && argc != 4) ||
-        (command != "compress" && command != "decompress" && command != "compare")) {
-        std::cerr << "Usage: dsa compress INPUT OUTPUT | compress --lz77 INPUT OUTPUT | decompress INPUT OUTPUT | compare INPUT" << std::endl;
+        (command != "compress" && command != "decompress" && command != "compare" && command != "scan")) {
+        std::cerr << "Usage: dsa compress INPUT OUTPUT | compress --lz77 INPUT OUTPUT | decompress INPUT OUTPUT | compare INPUT | scan INPUT.zip" << std::endl;
         return 2;
     }
     try {
         if (command == "compare") {
             compareFile(argv[2]);
+            return 0;
+        }
+        if (command == "scan") {
+            std::cout << zipscan::formatReport(zipscan::inspectFile(argv[2]));
             return 0;
         }
         const bool compressing = command == "compress";
