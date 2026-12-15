@@ -1,6 +1,6 @@
 # File compression simulator
 
-This C++17 program compresses and restores text and binary files with Huffman coding or LZ77.
+This C++17 program compresses and restores text and binary files with Huffman coding or LZ77, and inspects ZIP archive metadata.
 
 ## Try it
 
@@ -15,10 +15,13 @@ cmp README.md build/restored.md
 ./build/dsa decompress build/example.lz build/restored-lz.md
 cmp README.md build/restored-lz.md
 ./build/dsa compare README.md
+./build/dsa scan ARCHIVE.zip
 make test
 ```
 
 `cmp` prints nothing when the files match. Compression commands print input and output sizes and require a new output filename. `compare` reports archive size, compressed-to-original ratio, and in-memory compression and decompression speed for both codecs. Empty inputs show ratio and speed as unavailable. Use `make clean` to remove the compiled programs.
+
+Building the ZIP scanner also requires the minizip development library and headers (`libminizip-dev` on Debian or Ubuntu). Replace `ARCHIVE.zip` with the path to an existing ZIP file. `scan` reads the ZIP central directory only; it never extracts or decompresses entries. It reports declared sizes, expansion ratios, unsafe path patterns, hidden or executable suffixes, and possible nested archives. It demonstrates path normalization with an array-backed stack, directory traversal with a basic graph and FIFO queue, and sorted suffix counts with a binary search tree. The scan is bounded to 64 MiB of archive data, 10,000 entries, 4 MiB of filename metadata, 4,096 bytes per filename, 64 path components, and 8,192 graph vertices. A limited scan is marked incomplete. ZIP metadata is untrusted input, and a clean scan cannot prove an archive is safe.
 
 ## How it works
 
