@@ -1,23 +1,44 @@
 CXXFLAGS ?= -O2 -Wall -Wextra -Wpedantic
-LDLIBS ?= -lminizip
+LDLIBS ?= -lminizip -lcrypto
 
 .PHONY: all test clean
 
 all: build/dsa
 
-build/dsa: src/main.cpp src/huffman.cpp src/huffman.h src/lz77.cpp src/lz77.h src/scan.cpp src/scan.h | build
-	$(CXX) $(CXXFLAGS) -std=c++17 src/main.cpp src/huffman.cpp src/lz77.cpp src/scan.cpp -o $@ $(LDLIBS)
+build/dsa: src/main.cpp src/huffman.cpp src/huffman.h src/lz77.cpp src/lz77.h src/scan.cpp src/scan.h src/integrity.cpp src/integrity.h | build
+	$(CXX) $(CXXFLAGS) -std=c++17 src/main.cpp src/huffman.cpp src/lz77.cpp src/scan.cpp src/integrity.cpp -o $@ $(LDLIBS)
 
-test: build/test_huffman build/test_lz77 build/test_scan build/dsa
+test: build/test_huffman build/test_lz77 build/test_scan build/test_integrity build/dsa
 	./build/test_huffman
 	./build/test_lz77
 	./build/test_scan
+	./build/test_integrity
 	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	./build/dsa compress README.md "$$tmp/test.huf"; \
+	./build/dsa verify "$$tmp/test.huf"; \
 	./build/dsa decompress "$$tmp/test.huf" "$$tmp/restored.md"; \
 	cmp README.md "$$tmp/restored.md"; \
+	printf 'AB' > "$$tmp/ordered"; \
+	./build/dsa compress "$$tmp/ordered" "$$tmp/checked.huf"; \
+	dd if="$$tmp/checked.huf" of="$$tmp/raw.huf" bs=1 skip=36 status=none; \
+	if ./build/dsa verify "$$tmp/raw.huf" >/dev/null 2>&1; then echo 'raw archive reported verified' >&2; exit 1; fi; \
+	./build/dsa decompress "$$tmp/raw.huf" "$$tmp/raw-restored"; \
+	cmp "$$tmp/ordered" "$$tmp/raw-restored"; \
+	cp "$$tmp/checked.huf" "$$tmp/tampered.huf"; \
+	dd if=/dev/zero of="$$tmp/tampered.huf" bs=1 seek=4 count=1 conv=notrunc 2>/dev/null; \
+	if ./build/dsa verify "$$tmp/tampered.huf" >/dev/null 2>&1; then echo 'tampered digest accepted' >&2; exit 1; fi; \
+	printf 'keep' > "$$tmp/preserved"; \
+	if ./build/dsa decompress "$$tmp/tampered.huf" "$$tmp/preserved" >/dev/null 2>&1; then echo 'tampered archive restored' >&2; exit 1; fi; \
+	test "$$(cat "$$tmp/preserved")" = keep; \
+	if ./build/dsa decompress "$$tmp/tampered.huf" "$$tmp/absent" >/dev/null 2>&1; then echo 'tampered archive restored' >&2; exit 1; fi; \
+	test ! -e "$$tmp/absent"; \
 	printf 'ABABABA' > "$$tmp/input"; \
 	./build/dsa compress --lz77 "$$tmp/input" "$$tmp/test.lz"; \
+	./build/dsa verify "$$tmp/test.lz"; \
+	dd if="$$tmp/test.lz" of="$$tmp/raw.lz" bs=1 skip=36 status=none; \
+	if ./build/dsa verify "$$tmp/raw.lz" >/dev/null 2>&1; then echo 'raw LZ77 archive reported verified' >&2; exit 1; fi; \
+	./build/dsa decompress "$$tmp/raw.lz" "$$tmp/raw-lz-restored"; \
+	cmp "$$tmp/input" "$$tmp/raw-lz-restored"; \
 	./build/dsa decompress "$$tmp/test.lz" "$$tmp/restored.lz"; \
 	cmp "$$tmp/input" "$$tmp/restored.lz"; \
 	report=$$(./build/dsa compare "$$tmp/input"); \
@@ -41,8 +62,11 @@ build/test_lz77: tests/test_lz77.cpp src/lz77.cpp src/lz77.h src/huffman.h | bui
 build/test_scan: tests/test_scan.cpp src/scan.cpp src/scan.h | build
 	$(CXX) $(CXXFLAGS) -std=c++17 -Isrc tests/test_scan.cpp src/scan.cpp -o $@ $(LDLIBS)
 
+build/test_integrity: tests/test_integrity.cpp src/integrity.cpp src/integrity.h src/huffman.cpp src/lz77.cpp | build
+	$(CXX) $(CXXFLAGS) -std=c++17 -Isrc tests/test_integrity.cpp src/integrity.cpp src/huffman.cpp src/lz77.cpp -o $@ -lcrypto
+
 build:
 	mkdir -p build
 
 clean:
-	rm -f build/dsa build/test_huffman build/test_lz77 build/test_scan
+	rm -f build/dsa build/test_huffman build/test_lz77 build/test_scan build/test_integrity build/test_protection
