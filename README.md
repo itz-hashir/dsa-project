@@ -1,6 +1,8 @@
 # File compression simulator
 
-This C++17 command-line project compresses and restores files with Huffman coding and LZ77. It also compares the codecs, checks archive integrity, optionally encrypts an archive, inspects ZIP directory metadata, and keeps a small local history of commands.
+An educational C++17 command-line simulator for Huffman and LZ77 compression. Compare archive size and speed, check file integrity, optionally encrypt compressed files, and inspect ZIP metadata before extraction.
+
+The scan flags clues such as unusually high expansion ratios, suspicious names, and hidden-entry indicators. It does not inspect file contents or determine whether an archive contains malware.
 
 ## Build
 
@@ -29,7 +31,7 @@ The executable is `build/dsa`. `make clean` removes the executable and test prog
 
 Compression uses Huffman coding unless you pass `--lz77`. Each compression writes a new output file; it will not overwrite an existing destination. `decompress` selects a codec from the archive header. `verify` checks a stored SHA-256 digest without creating an output file. `compare` runs both codecs on the same input and reports archive size, size ratio, and in-memory compression and decompression speed. Empty input has no meaningful ratio or speed, so those fields show `n/a`.
 
-`scan` reads ZIP central-directory metadata. It reports declared sizes, expansion ratios, path warnings, selected filename suffix counts, and possible nested archives. It does not extract entries or inspect their contents. A warning is a reason to inspect an archive further; a clean report does not establish that the archive is safe.
+`scan` reads ZIP central-directory metadata. It reports declared sizes, high expansion ratios, path and hidden-entry warnings, selected filename suffix counts, and possible nested archives. It does not extract entries or inspect their contents. Treat a warning as a reason to inspect the archive further; a clean report does not establish that it is safe.
 
 ## Local activity history
 
