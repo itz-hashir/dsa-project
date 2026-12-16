@@ -41,7 +41,7 @@ On Linux and other POSIX systems, the log lives at `$XDG_STATE_HOME/dsa-project/
 
 ## Data structures
 
-The data structures are part of the simulator, not just examples in the documentation:
+The program uses each structure in a specific part of the simulator:
 
 | Structure | Where it is used | What it does |
 |---|---|---|
