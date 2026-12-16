@@ -5,17 +5,19 @@ LDLIBS ?= -lminizip -lcrypto
 
 all: build/dsa
 
-build/dsa: src/main.cpp src/huffman.cpp src/huffman.h src/lz77.cpp src/lz77.h src/scan.cpp src/scan.h src/integrity.cpp src/integrity.h src/protection.cpp src/protection.h src/secure_bytes.h | build
-	$(CXX) $(CXXFLAGS) -std=c++17 src/main.cpp src/huffman.cpp src/lz77.cpp src/scan.cpp src/integrity.cpp src/protection.cpp -o $@ $(LDLIBS)
+build/dsa: src/main.cpp src/huffman.cpp src/huffman.h src/lz77.cpp src/lz77.h src/scan.cpp src/scan.h src/integrity.cpp src/integrity.h src/protection.cpp src/protection.h src/log.cpp src/log.h src/stats.cpp src/stats.h src/secure_bytes.h | build
+	$(CXX) $(CXXFLAGS) -std=c++17 src/main.cpp src/huffman.cpp src/lz77.cpp src/scan.cpp src/integrity.cpp src/protection.cpp src/log.cpp src/stats.cpp -o $@ $(LDLIBS)
 
-test: build/test_huffman build/test_lz77 build/test_scan build/test_integrity build/test_protection build/test_password_cli build/dsa
+test: build/test_huffman build/test_lz77 build/test_scan build/test_integrity build/test_protection build/test_password_cli build/test_log build/test_stats build/dsa
 	./build/test_huffman
 	./build/test_lz77
 	./build/test_scan
 	./build/test_integrity
 	./build/test_protection
 	./build/test_password_cli
-	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	./build/test_log
+	./build/test_stats
+	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; mkdir -p "$$tmp/home"; export HOME="$$tmp/home" XDG_STATE_HOME="$$tmp/state"; \
 	./build/dsa compress README.md "$$tmp/test.huf"; \
 	./build/dsa verify "$$tmp/test.huf"; \
 	./build/dsa decompress "$$tmp/test.huf" "$$tmp/restored.md"; \
@@ -73,8 +75,14 @@ build/test_protection: tests/test_protection.cpp src/protection.cpp src/protecti
 build/test_password_cli: tests/test_password_cli.cpp src/protection.h | build
 	$(CXX) $(CXXFLAGS) -std=c++17 -Isrc tests/test_password_cli.cpp -o $@ -lutil
 
+build/test_log: tests/test_log.cpp src/log.cpp src/log.h | build
+	$(CXX) $(CXXFLAGS) -std=c++17 -Isrc tests/test_log.cpp src/log.cpp -o $@
+
+build/test_stats: tests/test_stats.cpp src/stats.cpp src/stats.h src/log.cpp src/log.h | build
+	$(CXX) $(CXXFLAGS) -std=c++17 -Isrc tests/test_stats.cpp src/stats.cpp src/log.cpp -o $@
+
 build:
 	mkdir -p build
 
 clean:
-	rm -f build/dsa build/test_huffman build/test_lz77 build/test_scan build/test_integrity build/test_protection build/test_password_cli
+	rm -f build/dsa build/test_huffman build/test_lz77 build/test_scan build/test_integrity build/test_protection build/test_password_cli build/test_log build/test_stats

@@ -1,8 +1,10 @@
 #include "huffman.h"
 #include "integrity.h"
+#include "log.h"
 #include "lz77.h"
 #include "protection.h"
 #include "scan.h"
+#include "stats.h"
 
 #include <array>
 #include <cerrno>
@@ -335,13 +337,14 @@ private:
 
 struct RestoreResult {
     Bytes bytes;
+    std::string codec;
     bool verified = false;
 
     RestoreResult() = default;
     RestoreResult(const RestoreResult&) = delete;
     RestoreResult& operator=(const RestoreResult&) = delete;
     RestoreResult(RestoreResult&& other) noexcept
-        : bytes(std::move(other.bytes)), verified(other.verified) {}
+        : bytes(std::move(other.bytes)), codec(std::move(other.codec)), verified(other.verified) {}
     ~RestoreResult() {
         if (!bytes.empty()) OPENSSL_cleanse(bytes.data(), bytes.size());
     }
@@ -390,8 +393,10 @@ RestoreResult restoreArchive(Bytes archive) {
             }
             if (hasMagic(archive, "HUF2")) {
                 result.bytes = huffman::decompress(archive);
+                result.codec = "huffman";
             } else if (hasMagic(archive, "LZ01")) {
                 result.bytes = lz77::decompress(archive);
+                result.codec = "lz77";
             } else {
                 throw std::runtime_error("Expected one codec archive");
             }
@@ -432,7 +437,8 @@ void printMetrics(const char* name, std::size_t inputSize, std::size_t archiveSi
 }
 
 template <typename Compressor, typename Decompressor>
-void compareCodec(const char* name, const Bytes& input, Compressor compress, Decompressor decompress) {
+activity::Measurement compareCodec(const char* name, const char* codec, const Bytes& input,
+                                   Compressor compress, Decompressor decompress) {
     const auto compressionStart = std::chrono::steady_clock::now();
     const Bytes archive = compress(input);
     const auto compressionEnd = std::chrono::steady_clock::now();
@@ -447,16 +453,49 @@ void compareCodec(const char* name, const Bytes& input, Compressor compress, Dec
     const double decompressionSeconds =
         std::chrono::duration<double>(decompressionEnd - decompressionStart).count();
     printMetrics(name, input.size(), archive.size(), compressionSeconds, decompressionSeconds);
+    activity::Measurement measurement;
+    measurement.codec = codec;
+    measurement.inputBytes = input.size();
+    measurement.outputBytes = archive.size();
+    measurement.elapsedMicroseconds = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(compressionEnd - compressionStart).count());
+    measurement.available = true;
+    return measurement;
 }
 
-void compareFile(const char* path) {
+std::pair<activity::Measurement, activity::Measurement> compareFile(const char* path) {
     const Bytes input = readFile(path, huffman::maxInputSize);
-    compareCodec("Huffman", input, huffman::compress, huffman::decompress);
-    compareCodec("LZ77", input, lz77::compress, lz77::decompress);
+    const auto huffmanMeasurement = compareCodec("Huffman", "huffman", input,
+                                                  huffman::compress, huffman::decompress);
+    const auto lz77Measurement = compareCodec("LZ77", "lz77", input,
+                                               lz77::compress, lz77::decompress);
+    return {huffmanMeasurement, lz77Measurement};
 }
 
 int main(int argc, char* argv[]) {
     const std::string command = argc > 1 ? argv[1] : "";
+    const auto commandStart = std::chrono::steady_clock::now();
+    activity::Record activityRecord;
+    const auto isKnownCommand = [](const std::string& value) {
+        return value == "compress" || value == "decompress" || value == "verify" ||
+               value == "compare" || value == "scan" || value == "history" ||
+               value == "stats";
+    };
+    activityRecord.action = isKnownCommand(command) ? command : "invalid";
+    const auto finishActivity = [&](bool success) {
+        activityRecord.success = success;
+        activityRecord.durationMicroseconds = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - commandStart).count());
+        try {
+            std::string error;
+            if (!activity::appendRecord(activity::defaultLogPath(), activityRecord, error)) {
+                std::cerr << "Warning: could not write the local activity log." << std::endl;
+            }
+        } catch (...) {
+            std::cerr << "Warning: could not write the local activity log." << std::endl;
+        }
+    };
     bool lz77Compression = false;
     bool passwordProtection = false;
     std::array<const char*, 2> compressPaths{};
@@ -480,20 +519,46 @@ int main(int argc, char* argv[]) {
     if ((command == "scan" && argc != 3) ||
         (command == "compare" && argc != 3) ||
         (command == "verify" && argc != 3) ||
+        ((command == "history" || command == "stats") && argc != 2) ||
         (command == "compress" && (!compressArgumentsValid || compressPathCount != 2)) ||
         (command == "decompress" && argc != 4) ||
         (command != "compress" && command != "decompress" && command != "verify" &&
-         command != "compare" && command != "scan")) {
-        std::cerr << "Usage: dsa compress [--lz77] [--password] INPUT OUTPUT | decompress INPUT OUTPUT | verify INPUT | compare INPUT | scan INPUT.zip" << std::endl;
+         command != "compare" && command != "scan" && command != "history" &&
+         command != "stats")) {
+        std::cerr << "Usage: dsa compress [--lz77] [--password] INPUT OUTPUT | decompress INPUT OUTPUT | verify INPUT | compare INPUT | scan INPUT.zip | history | stats" << std::endl;
+        finishActivity(false);
         return 2;
     }
     try {
         if (command == "compare") {
-            compareFile(argv[2]);
+            const auto measurements = compareFile(argv[2]);
+            activityRecord.first = measurements.first;
+            activityRecord.second = measurements.second;
+            finishActivity(true);
             return 0;
         }
         if (command == "scan") {
             std::cout << zipscan::formatReport(zipscan::inspectFile(argv[2]));
+            finishActivity(true);
+            return 0;
+        }
+        if (command == "history") {
+            const auto history = activity::readHistory(activity::defaultLogPath());
+            if (!history.error.empty()) throw std::runtime_error(history.error);
+            for (const auto& record : history.newestFirst) {
+                std::cout << activity::formatRecord(record) << '\n';
+            }
+            if (history.malformedRows != 0) {
+                std::cout << "Unreadable log rows: " << history.malformedRows << '\n';
+            }
+            finishActivity(true);
+            return 0;
+        }
+        if (command == "stats") {
+            const auto result = stats::readStats(activity::defaultLogPath());
+            if (!result.ok) throw std::runtime_error(result.error);
+            std::cout << stats::formatStats(result);
+            finishActivity(true);
             return 0;
         }
         if (command == "compress") {
@@ -501,7 +566,9 @@ int main(int argc, char* argv[]) {
             Bytes original = readFile(compressPaths[0], inputLimit);
             BytesWiper originalWiper{original};
             const std::size_t originalSize = original.size();
+            const auto compressionStart = std::chrono::steady_clock::now();
             Bytes encoded = lz77Compression ? lz77::compress(original) : huffman::compress(original);
+            const auto compressionEnd = std::chrono::steady_clock::now();
             BytesWiper encodedWiper{encoded};
             if (passwordProtection && encoded.size() > protection::maxPayloadSize - integrity::headerSize) {
                 throw std::runtime_error("Protected archive payload too large");
@@ -521,14 +588,27 @@ int main(int argc, char* argv[]) {
             }
             writeFile(compressPaths[1], output);
             std::cout << originalSize << " bytes -> " << output.size() << " bytes" << std::endl;
+            activityRecord.first.codec = lz77Compression ? "lz77" : "huffman";
+            activityRecord.first.inputBytes = originalSize;
+            activityRecord.first.outputBytes = output.size();
+            activityRecord.first.elapsedMicroseconds = static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::microseconds>(compressionEnd - compressionStart).count());
+            activityRecord.first.available = true;
+            finishActivity(true);
             return 0;
         }
         if (command == "verify") {
-            RestoreResult restored = restoreArchive(readArchive(argv[2]));
+            Bytes archive = readArchive(argv[2]);
+            const std::size_t archiveSize = archive.size();
+            RestoreResult restored = restoreArchive(std::move(archive));
             if (!restored.verified) {
                 throw std::runtime_error("Archive has no stored digest; integrity is unverified");
             }
             std::cout << "SHA-256 integrity check passed" << std::endl;
+            activityRecord.first = {restored.codec, archiveSize, restored.bytes.size(),
+                static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - commandStart).count()), true};
+            finishActivity(true);
             return 0;
         }
         Bytes input = readArchive(argv[2]);
@@ -537,8 +617,14 @@ int main(int argc, char* argv[]) {
         writeFile(argv[3], restored.bytes);
         std::cout << archiveSize << " bytes -> " << restored.bytes.size() << " bytes";
         std::cout << (restored.verified ? ", SHA-256 verified" : ", no stored digest") << std::endl;
+        activityRecord.first = {restored.codec, archiveSize, restored.bytes.size(),
+            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - commandStart).count()), true};
+        finishActivity(true);
+        return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << std::endl;
+        finishActivity(false);
         return 1;
     }
 }
