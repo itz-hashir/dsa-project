@@ -1,39 +1,78 @@
 # File compression simulator
 
-This C++17 program compresses and restores text and binary files with Huffman coding or LZ77, and inspects ZIP archive metadata.
+This C++17 command-line project compresses and restores files with Huffman coding and LZ77. It also compares the codecs, checks archive integrity, optionally encrypts an archive, inspects ZIP directory metadata, and keeps a small local history of commands.
 
-## Try it
+## Build
 
-Use GNU Make and a C++17 compiler. From the project directory, run these commands in a Unix shell.
+You need GNU Make, a C++17 compiler, OpenSSL development headers, and minizip development headers. On Debian or Ubuntu, install `g++`, `make`, `libssl-dev`, and `libminizip-dev`, then run:
 
 ```sh
 make
-./build/dsa compress README.md build/example.huf
-./build/dsa verify build/example.huf
-./build/dsa decompress build/example.huf build/restored.md
-cmp README.md build/restored.md
-./build/dsa compress --lz77 README.md build/example.lz
-./build/dsa compress --password README.md build/locked.gcm
-./build/dsa verify build/locked.gcm
-./build/dsa decompress build/example.lz build/restored-lz.md
-cmp README.md build/restored-lz.md
-./build/dsa compare README.md
-./build/dsa scan ARCHIVE.zip
 make test
 ```
 
-`cmp` prints nothing when the files match. Compression commands print input and output sizes and require a new output filename. `compare` reports archive size, compressed-to-original ratio, and in-memory compression and decompression speed for both codecs. Empty inputs show ratio and speed as unavailable. Use `make clean` to remove the compiled programs.
+The executable is `build/dsa`. `make clean` removes the executable and test programs.
 
-Building requires the OpenSSL development library and headers, plus the minizip development library and headers (`libssl-dev` and `libminizip-dev` on Debian or Ubuntu). Replace `ARCHIVE.zip` with the path to an existing ZIP file. `scan` reads the ZIP central directory only; it never extracts or decompresses entries. It reports declared sizes, expansion ratios, unsafe path patterns, hidden or executable suffixes, and possible nested archives. It demonstrates path normalization with an array-backed stack, directory traversal with a basic graph and FIFO queue, and sorted suffix counts with a binary search tree. The scan is bounded to 64 MiB of archive data, 10,000 entries, 4 MiB of filename metadata, 4,096 bytes per filename, 64 path components, and 8,192 graph vertices. A limited scan is marked incomplete. ZIP metadata is untrusted input, and a clean scan cannot prove an archive is safe.
+## Commands
 
-## How it works
+```sh
+./build/dsa compress INPUT OUTPUT
+./build/dsa compress --lz77 INPUT OUTPUT
+./build/dsa compress --password INPUT OUTPUT
+./build/dsa decompress INPUT OUTPUT
+./build/dsa verify INPUT
+./build/dsa compare INPUT
+./build/dsa scan ARCHIVE.zip
+./build/dsa history
+./build/dsa stats
+```
 
-The encoder counts each byte and uses a min-priority queue to join the two least frequent nodes until one tree remains. Ties go to the earlier node, with leaves inserted in byte order. For `BANANA`, the codes are `A = 0`, `B = 10` and `N = 11`. The six bytes become nine bits before padding.
+Compression uses Huffman coding unless you pass `--lz77`. Each compression writes a new output file; it will not overwrite an existing destination. `decompress` selects a codec from the archive header. `verify` checks a stored SHA-256 digest without creating an output file. `compare` runs both codecs on the same input and reports archive size, size ratio, and in-memory compression and decompression speed. Empty input has no meaningful ratio or speed, so those fields show `n/a`.
 
-The Huffman codec payload starts with `HUF2` and a two-byte count of distinct symbols. Each entry stores a byte and its four-byte frequency. Integers use little-endian order. Codes fill each byte from the most significant bit, with zeros in any unused positions. One repeated symbol uses the code `0`. New files wrap this payload in `CHK1`; older raw `HUF2` archives remain readable. The older `HUF1` format is incompatible. Restore those files with the version that created them before recompressing.
+`scan` reads ZIP central-directory metadata. It reports declared sizes, expansion ratios, path warnings, selected filename suffix counts, and possible nested archives. It does not extract entries or inspect their contents. A warning is a reason to inspect an archive further; a clean report does not establish that the archive is safe.
 
-The original file must be smaller than 4 GiB. New compression output starts with `CHK1`, followed by a 32-byte SHA-256 digest of the original file and one `HUF2` or `LZ01` archive. `verify INPUT` restores the bytes in memory and compares the complete digest without creating a file. `decompress` performs the same check before creating its output. Its bounded array-backed action stack pushes digest comparison before decoding, then pops decode followed by comparison. Raw `HUF2` and `LZ01` files from older versions remain restorable, but they have no stored digest and `verify` will not report them as verified. A digest detects changes to the data when the digest is trusted; it is not an authenticity check because someone who can replace both can compute a new digest.
+## Local activity history
 
-Add `--password` to `compress` to protect the checked archive. The program asks for a password twice without echoing it and never accepts it as a command-line argument. Password entry requires a terminal; interrupting the prompt restores terminal echo. It writes `GCM1`, a 1-byte format version, a 1-byte KDF id, a 16-byte random salt, a 12-byte random nonce, an 8-byte little-endian ciphertext length, the ciphertext, and a 16-byte authentication tag. The 42-byte header is authenticated as additional data. KDF id 1 means PBKDF2-HMAC-SHA256 with 600,000 iterations and a 32-byte key; AES-256-GCM protects exactly one `CHK1` archive. `verify` and `decompress` request the password, authenticate before decoding, and write no output on failure. Protected inputs and their checked-archive payloads are each limited to 256 MiB; overhead can make an input within that limit too large to protect. Input size is checked before allocation and payload size before prompting. Passwords are 1 to 1,024 bytes; anyone with the file can attempt guesses offline, so use a long unique password.
+The program records an attempted command after it finishes. Each row includes a UTC timestamp, command, result, total elapsed time, and codec size and timing measurements where available. A successful `compare` is one row with separate Huffman and LZ77 measurements. The log does not contain input or output paths, passwords, keys, file contents, or digests.
 
-The Huffman archive can grow by up to 1,286 bytes for the header and frequency table. LZ77 uses a 4 KiB history window. An array of 256 heads points to the newest position for each byte, and a circular array links earlier positions with the same byte. The encoder checks up to 32 candidates, then writes either a tag 0 and one literal byte, or a tag 1, a two-byte little-endian distance, and a one-byte match length. Matches hold 3 to 255 bytes. `LZ01` stores the original size in four little-endian bytes. The decoder copies matches one byte at a time so they can refer to bytes it just restored. Both codecs keep files in memory. The Huffman decoder checks its header, byte counts, and padding.
+On Linux and other POSIX systems, the log lives at `$XDG_STATE_HOME/dsa-project/activity.log` when `XDG_STATE_HOME` is an absolute path. Otherwise it uses `$HOME/.local/state/dsa-project/activity.log`. The file is created with private permissions and capped at 16 MiB. `history` reads the newest 20 valid rows, newest first; malformed rows are reported. When the log reaches its size cap, the requested command still runs, and the program prints a warning if it cannot save that action.
+
+`stats` uses successful `compress` commands. It groups totals by codec, shows aggregate archive-to-input size ratio, net bytes saved, and compression speed, and lists the three largest distinct savings in descending order. Negative savings are recorded; the report shows one when fewer than three larger distinct results exist. A `compare` row keeps both raw codec measurements for review, but does not enter the cumulative totals because `compress` measurements include archive wrappers. Failed actions are counted separately. Statistics reflect the records in this local log, not every run of the program on other machines.
+
+## Data structures
+
+The data structures are part of the simulator, not just examples in the documentation:
+
+| Structure | Where it is used | What it does |
+|---|---|---|
+| Arrays | Huffman byte counts, LZ77 byte index, digests, and restore actions | Store fixed-size data and provide direct lookup. |
+| Linked lists | LZ77 position chains and recent action history | Connect earlier matching positions and maintain a bounded newest-first view. |
+| Stack | ZIP path components and archive restore steps | Undo path components and process integrity/decryption steps in order. |
+| FIFO queue | ZIP directory walk | Visit directories in breadth-first order. |
+| Basic graph | ZIP directory structure | Connect each directory to its immediate children. |
+| Binary search tree (BST) | ZIP filename suffix counts | Count selected suffixes and print them in sorted order. |
+| AVL tree | Compression statistics | Rank signed byte savings while keeping insertions balanced; duplicate results are counted together. |
+
+For example, the AVL tree handles savings arriving in the order `30, 20, 10` with a right rotation, leaving `20` at the root. The other three insertion shapes exercise the remaining rotations. Its ranking reports distinct savings from largest to smallest, including negative values.
+
+## Two short traces
+
+For `BANANA`, the Huffman codes are `A = 0`, `B = 10`, and `N = 11`. The input becomes `10 0 11 0 11 0`, or nine bits before byte padding. The header and frequency table make this tiny sample larger on disk, which is why the simulator reports the measured archive size alongside its ratio.
+
+For `ABABABA`, LZ77 writes the first `A` and `B` as literals. At offset 2, the earlier `A` at offset 0 starts a match with distance 2 and length 5. The decoder copies one byte at a time from the growing output, so the match restores `ABABA` after the two literals. The A-position chain ends as `6 → 4 → 2 → 0`.
+
+## Archive formats and limits
+
+New compressed files contain a 32-byte SHA-256 digest in a `CHK1` wrapper around one codec archive. `HUF2` stores byte frequencies and a Huffman payload. `LZ01` stores the original length followed by literal or back-reference tokens. Older raw `HUF2` and `LZ01` files can still be restored, but they have no stored digest; `verify` will not call them verified. The older `HUF1` format is incompatible with this version.
+
+The LZ77 encoder uses a 4 KiB history window, checks up to 32 candidate positions, and records matches of 3 to 255 bytes. Both codecs keep input and output in memory. The original file must be smaller than 4 GiB. The ZIP scanner is limited to 64 MiB of archive data, 10,000 entries, 4 MiB of filename metadata, 4,096 bytes per filename, 64 path components, and 8,192 graph vertices. It also caps declared expanded size at 1 GiB; a limited scan is marked incomplete. ZIP metadata is untrusted and can be misleading.
+
+`--password` asks for the same password twice without echoing it. Password entry requires a terminal, and the password is not accepted as a command-line argument. The archive uses AES-256-GCM with PBKDF2-HMAC-SHA256 (600,000 iterations), a random salt and nonce, and an authenticated header. Authentication finishes before decompression begins, and a failed password or tag does not create an output file. Protected inputs and checked-archive payloads are each limited to 256 MiB; wrapper overhead can make a file within the input limit too large to protect. Anyone holding the archive can try password guesses offline, so choose a long, unique password.
+
+The SHA-256 digest detects a changed payload when the digest itself is trusted. It does not authenticate an archive if someone can replace both the data and digest. The ZIP scan is a metadata review, not an antivirus scanner, and it does not inspect nested archive contents.
+
+## Project status
+
+This repository currently has no `LICENSE` file, so reuse and redistribution terms have not been specified. A maintainer should add the chosen license before presenting the project as licensed open source.
+
+The project uses a small Makefile-based build and test workflow. It has no CI/CD pipeline.
