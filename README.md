@@ -1,8 +1,8 @@
 # File compression simulator
 
-An educational C++17 command-line simulator for Huffman and LZ77 compression. Compare archive size and speed, check file integrity, optionally encrypt compressed files, and inspect ZIP metadata before extraction.
+An educational C++17 command-line simulator for Huffman and LZ77 compression. Compare archive size and speed, check file integrity, optionally encrypt compressed files, and inspect ZIP metadata for signs of a possible zip bomb before extracting files.
 
-The scan flags clues such as unusually high expansion ratios, suspicious names, and hidden-entry indicators. It does not inspect file contents or determine whether an archive contains malware.
+The scan flags clues such as unusually high expansion ratios, suspicious names, and hidden-entry indicators. It does not extract entries or inspect file contents, so it cannot determine whether an archive contains malware.
 
 ## Build
 
